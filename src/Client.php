@@ -89,8 +89,6 @@ class Client
         }
 
         $headers = [
-            'Accept' => 'application/json',
-            'Content-Type' => 'application/json; charset=utf-8',
             'User-Agent' => 'UIS HTTP Client ' . $this->version
         ];
 
@@ -102,6 +100,8 @@ class Client
                     $body = http_build_query($params['body']);
                 }
             } elseif (!empty($params['json'])) {
+                $headers['Accept'] = 'application/json';
+                $headers['Content-Type'] = 'application/json; charset=utf-8';
                 $body = json_encode($params['json']);
             }
             if (!empty($body)) {
