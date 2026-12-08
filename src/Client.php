@@ -3,11 +3,16 @@ declare(strict_types=1);
 
 namespace Uiskz\HttpClient;
 
-use Psr\Log\LoggerInterface;
 use Composer\InstalledVersions;
 
 /**
- * Library for sending HTTP requests using curl
+ * Library for sending HTTP requests using curl.
+ *
+ * The client logs nothing: what is sent to a supplier and what is secret in it is the
+ * supplier's to log and mask. A {@see Response} carries the request as it was sent and the
+ * time it took, and {@see self::onExchange()} hands every request and its response to a
+ * listener as soon as it is done; Uiskz\Travel\Logging\HttpExchangeTrait logs them as
+ * supplier exchanges.
  * @author Dmitriy Gritsenko <dg@uis.kz>
  * @package Uiskz\HttpClient
  * @version 1.0.0
@@ -20,7 +25,8 @@ class Client
 
     private string $version;
 
-    private LoggerInterface|null $logger;
+    /** @var (callable(Response, array): void)|null */
+    private $exchangeListener = null;
 
     const string COMPRESSION_GZIP = 'gzip';
 
@@ -32,10 +38,23 @@ class Client
 
     private array $lastResponseHeaders = [];
 
-    public function __construct(LoggerInterface $logger = null)
+    public function __construct()
     {
-        $this->logger = $logger;
-        $this->version = InstalledVersions::getPrettyVersion('uiskz/http-client');
+        $this->version = (string)InstalledVersions::getPrettyVersion('uiskz/http-client');
+    }
+
+    /**
+     * Sets the listener called after every request, with its {@see Response} and the context
+     * the caller gave the request. Null removes it. A listener that throws does not fail the
+     * request.
+     *
+     * @param (callable(Response $response, array $context): void)|null $listener
+     */
+    public function onExchange(?callable $listener): static
+    {
+        $this->exchangeListener = $listener;
+
+        return $this;
     }
 
     /**
@@ -50,7 +69,8 @@ class Client
      *                      - json (array): JSON payload to be sent in the request body.
      *                      - compression (int): Compression type (e.g., COMPRESSION_GZIP).
      *                      - headers (array): Additional custom headers to include in the request.
-     * @param array $context An array of additional context options for the request logging.
+     * @param array $context Passed to the {@see self::onExchange()} listener as it is: e.g. `operation`,
+     *                       the supplier's name of the call, and `attributes` such as the PNR.
      * @return Response A Response object containing the HTTP status code, headers, body, and potential error information.
      */
     public function sendRequest(string $url, array $params, array $context = []): Response
@@ -58,6 +78,7 @@ class Client
         $response = new Response();
         $this->lastResponse = '';
         $this->lastResponseHeaders = [];
+        $method = empty($params['method']) ? 'GET' : strtoupper($params['method']);
 
         if (empty($params['timeout'])) {
             $timeOut = 30;
@@ -120,61 +141,54 @@ class Client
             curl_setopt($curl, CURLOPT_ENCODING, 'gzip');
         }
 
-        if (!empty($this->logger)) {
-            $logContext = [
-                'method' => __METHOD__,
-                'line' => __LINE__,
-            ];
-            if (!empty($context)) {
-                $logContext = array_merge($logContext, $context);
-            }
-            $this->logger->debug("Параметры запроса:\nURL: $url\nЗаголовки: " . print_r($headers, true)
-                . "\n" . print_r($body, true), $logContext);
-        }
+        $response->url = $url;
+        $response->method = $method;
+        $response->requestHeaders = $headers;
+        $response->requestBody = (string)$body;
 
-        $headers = $this->prepareHeaders($headers);
-        curl_setopt($curl, CURLOPT_HTTPHEADER, $headers);
+        curl_setopt($curl, CURLOPT_HTTPHEADER, $this->prepareHeaders($headers));
 
+        $started = hrtime(true);
         $result = curl_exec($curl);
+        $response->durationMs = round((hrtime(true) - $started) / 1e6, 3);
         if ($result === false) {
             $result = '';
-        }
-        if (!empty($this->logger)) {
-            $this->logger->debug(
-                'Ответ от хоста: HTTP ' . curl_getinfo($curl, CURLINFO_HTTP_CODE) . ', bytes=' . strlen($result),
-                $logContext
-            );
         }
 
         $response->code = curl_getinfo($curl, CURLINFO_HTTP_CODE);
         if (curl_errno($curl)) {
             $response->error = curl_error($curl);
-            if (!empty($this->logger)) {
-                $this->logger->error('Ошибка запроса: ' . curl_error($curl), [
-                    'method' => __METHOD__,
-                    'line' => __LINE__,
-                ]);
-            }
         } else {
             $response->headers = $this->parseHeaders($rawHeaders);
             $response->body = $result;
-
-            if (!empty($this->logger)) {
-                $this->logger->debug(
-                    "Заголовки ответа:\n" . print_r($response->headers, true) . "\n\n" . "Тело ответа:\n"
-                    . print_r($response->body, true),
-                    $logContext
-                );
-            }
             $this->lastResponse = $result;
             $this->lastResponseHeaders = $response->headers;
         }
+        $this->notifyExchange($response, $context);
 
         return $response;
     }
 
     /**
+     * Calls the {@see self::onExchange()} listener; for a subclass, e.g. a test double that
+     * answers without the network.
+     */
+    protected function notifyExchange(Response $response, array $context): void
+    {
+        if ($this->exchangeListener === null) {
+            return;
+        }
+
+        try {
+            ($this->exchangeListener)($response, $context);
+        } catch (\Throwable) {
+            // A listener logs: that must not cost the request.
+        }
+    }
+
+    /**
      * Method sends multiple simultaneous requests to the URLs provided in the array.
+     * A request's `context` is passed to the {@see self::onExchange()} listener with its response.
      * @param array $requests
      * @param array $customHeaders
      * @return Response[]
@@ -193,7 +207,11 @@ class Client
             }
             $curlHandles[$i] = [
                 'attributes' => $request['responseAttributes'],
-                'handle' => $this->getCurlHandle($request, $customHeaders)
+                'handle' => $this->getCurlHandle($request, $customHeaders),
+                'headers' => $this->multiRequestHeaders($customHeaders, (string)json_encode($request['json'] ?? null)),
+                'body' => (string)json_encode($request['json'] ?? null),
+                'url' => (string)$request['url'],
+                'context' => is_array($request['context'] ?? null) ? $request['context'] : [],
             ];
             curl_multi_add_handle($master, $curlHandles[$i]['handle']);
         }
@@ -209,15 +227,14 @@ class Client
         foreach ($curlHandles as $i => $curlHandle) {
             $handle = $curlHandle['handle'];
             $response = new Response();
+            $response->url = $curlHandle['url'];
+            $response->method = 'POST';
+            $response->requestHeaders = $curlHandle['headers'];
+            $response->requestBody = $curlHandle['body'];
             $response->code = curl_getinfo($handle, CURLINFO_HTTP_CODE);
+            $response->durationMs = round((float)curl_getinfo($handle, CURLINFO_TOTAL_TIME) * 1000, 3);
             if (curl_errno($handle)) {
                 $response->error = curl_error($handle);
-                if (!empty($this->logger)) {
-                    $this->logger->error('Ошибка запроса: ' . curl_error($handle), [
-                        'method' => __METHOD__,
-                        'line' => __LINE__,
-                    ]);
-                }
             } else {
                 $result = curl_multi_getcontent($handle);
                 $header_size = curl_getinfo($handle, CURLINFO_HEADER_SIZE);
@@ -226,6 +243,7 @@ class Client
                 $response->headers = $this->parseHeaders($header);
                 $response->body = $body;
             }
+            $this->notifyExchange($response, $curlHandle['context']);
             $responses[$i] = [
                 'attributes' => $curlHandle['attributes'],
                 'response' => $response,
@@ -236,6 +254,26 @@ class Client
         curl_multi_close($master); // Close the multi handle
 
         return $responses;
+    }
+
+    /**
+     * The headers of a request of {@see self::sendMultiRequest()}.
+     * @return array<string, string|int>
+     */
+    private function multiRequestHeaders(array $customHeaders, string $body): array
+    {
+        $headers = [
+            'Accept' => 'application/json',
+            'Content-Type' => 'application/json; charset=utf-8',
+            'User-Agent' => 'UIS HTTP Client ' . $this->version
+        ];
+
+        if (!empty($customHeaders)) {
+            $headers = array_merge($headers, $customHeaders);
+        }
+        $headers['Content-Length'] = strlen($body);
+
+        return $headers;
     }
 
     protected function getCurlHandle(array $request, array $customHeaders = []): \CurlHandle|bool

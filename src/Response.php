@@ -21,6 +21,19 @@ class Response
 
     public string $error = '';
 
+    /** The request this is the response to, as sent: for a caller logging the exchange itself. */
+    public string $url = '';
+
+    public string $method = '';
+
+    /** @var array<string, string|int> */
+    public array $requestHeaders = [];
+
+    public string $requestBody = '';
+
+    /** Milliseconds from sending the request to receiving the whole response. */
+    public float $durationMs = 0.0;
+
     /**
      * Method returns header value by header name. Returns null if the header is not found.
      */
