@@ -128,7 +128,7 @@ class Client
             if (!empty($body)) {
                 curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
             }
-            $headers['Content-Length'] = mb_strlen($body);
+            $headers['Content-Length'] = strlen($body);
         }
 
         if (!empty($params['headers'])) {
