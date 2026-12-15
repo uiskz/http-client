@@ -30,12 +30,16 @@ class Client
 
     const string COMPRESSION_GZIP = 'gzip';
 
+    /** @deprecated since 1.1, removed in 2.0 with {@see self::getLastRequest()} */
     private string $lastRequest = '';
 
+    /** @deprecated since 1.1, removed in 2.0 with {@see self::getLastRequestHeaders()} */
     private array $lastRequestHeaders = [];
 
+    /** @deprecated since 1.1, removed in 2.0 with {@see self::getLastResponse()} */
     private string $lastResponse = '';
 
+    /** @deprecated since 1.1, removed in 2.0 with {@see self::getLastResponseHeaders()} */
     private array $lastResponseHeaders = [];
 
     public function __construct()
@@ -357,21 +361,43 @@ class Client
         return $data;
     }
 
+    /**
+     * The body of the last {@see self::sendRequest()}; not set by {@see self::sendMultiRequest()}.
+     * @deprecated since 1.1, removed in 2.0: use {@see Response::$requestBody} of the response,
+     *             or log with {@see self::onExchange()}.
+     */
     public function getLastRequest(): string
     {
         return $this->lastRequest;
     }
 
+    /**
+     * The headers of the last {@see self::sendRequest()}; not set by {@see self::sendMultiRequest()}.
+     * @deprecated since 1.1, removed in 2.0: use {@see Response::$requestHeaders} of the response,
+     *             or log with {@see self::onExchange()}.
+     */
     public function getLastRequestHeaders(): array
     {
         return $this->lastRequestHeaders;
     }
 
+    /**
+     * The body of the response to the last {@see self::sendRequest()}, empty on a transport error;
+     * not set by {@see self::sendMultiRequest()}.
+     * @deprecated since 1.1, removed in 2.0: use {@see Response::$body} of the response,
+     *             or log with {@see self::onExchange()}.
+     */
     public function getLastResponse(): string
     {
         return $this->lastResponse;
     }
 
+    /**
+     * The headers of the response to the last {@see self::sendRequest()}, empty on a transport error;
+     * not set by {@see self::sendMultiRequest()}.
+     * @deprecated since 1.1, removed in 2.0: use {@see Response::$headers} of the response,
+     *             or log with {@see self::onExchange()}.
+     */
     public function getLastResponseHeaders(): array
     {
         return $this->lastResponseHeaders;

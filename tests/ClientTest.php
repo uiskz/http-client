@@ -77,6 +77,19 @@ final class ClientTest extends TestCase
         $this->assertSame(['method' => 'PUT', 'path' => '/api/x', 'body' => 'a=1'], json_decode($response->body, true));
     }
 
+    /** The deprecated getters keep working until 2.0: they give what the Response carries. */
+    public function testDeprecatedLastGettersMatchTheResponse(): void
+    {
+        $client = new Client();
+        $response = $client->sendRequest(self::$baseUrl . '/api/x', ['method' => 'post', 'body' => 'a=1']);
+
+        $this->assertSame('a=1', $client->getLastRequest());
+        $this->assertSame($response->requestHeaders, $client->getLastRequestHeaders());
+        $this->assertSame($response->body, $client->getLastResponse());
+        $this->assertSame($response->headers, $client->getLastResponseHeaders());
+        $this->assertSame('application/json', $client->getLastResponseHeaders()['Content-Type']);
+    }
+
     public function testGetWithoutMethod(): void
     {
         $response = (new Client())->sendRequest(self::$baseUrl . '/api/search?q=1', []);
