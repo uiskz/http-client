@@ -74,7 +74,10 @@ final class ClientTest extends TestCase
         $this->assertSame('a=1', $response->requestBody);
         $this->assertSame(3, $response->requestHeaders['Content-Length']);
         $this->assertGreaterThan(0, $response->durationMs);
-        $this->assertSame(['method' => 'PUT', 'path' => '/api/x', 'body' => 'a=1'], json_decode($response->body, true));
+        $this->assertSame(
+            ['method' => 'PUT', 'path' => '/api/x', 'body' => 'a=1', 'host' => parse_url(self::$baseUrl, PHP_URL_HOST) . ':' . parse_url(self::$baseUrl, PHP_URL_PORT)],
+            json_decode($response->body, true)
+        );
     }
 
     /** The deprecated getters keep working until 2.0: they give what the Response carries. */
@@ -110,6 +113,38 @@ final class ClientTest extends TestCase
         $this->assertNotSame('', $response->error);
         $this->assertSame(0, $response->code);
         $this->assertSame([$response], $calls);
+    }
+
+    public function testResolvePinsTheConnectionToTheGivenAddress(): void
+    {
+        $port = (int)parse_url(self::$baseUrl, PHP_URL_PORT);
+
+        $response = (new Client())->sendRequest('http://hook.invalid:' . $port . '/api/hook', [
+            'method' => 'post',
+            'body' => '{}',
+            'resolve' => ['hook.invalid:' . $port . ':127.0.0.1'],
+        ]);
+
+        $this->assertSame('', $response->error);
+        $this->assertSame(200, $response->code);
+        $this->assertSame('hook.invalid:' . $port, json_decode($response->body, true)['host'], 'the host stays the one of the URL');
+    }
+
+    public function testRedirectIsTheResponse(): void
+    {
+        $response = (new Client())->sendRequest(self::$baseUrl . '/redirect', []);
+
+        $this->assertSame(302, $response->code);
+        $this->assertSame('/api/redirected', $response->getHeader('Location'));
+    }
+
+    public function testRequestTimeoutEndsTheRequest(): void
+    {
+        $response = (new Client())->sendRequest(self::$baseUrl . '/sleep/2', ['request_timeout' => 1]);
+
+        $this->assertSame(0, $response->code);
+        $this->assertNotSame('', $response->error);
+        $this->assertLessThan(1900, $response->durationMs);
     }
 
     public function testMultiRequestCallsTheListenerForEveryRequest(): void

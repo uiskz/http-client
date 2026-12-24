@@ -66,7 +66,11 @@ class Client
      *
      * @param string $url The endpoint URL to which the request should be sent.
      * @param array $params An array of request parameters, which may include:
-     *                      - timeout (int): Connection timeout in seconds.
+     *                      - timeout (int): Connection timeout in seconds, 30 when not given.
+     *                      - request_timeout (int): Timeout of the whole request in seconds, 300 when not given.
+     *                      - resolve (string[]): Addresses to connect to instead of resolving the host, as
+     *                        `host:port:address` (CURLOPT_RESOLVE; an IPv6 address in brackets): pins the
+     *                        connection to the addresses the caller checked.
      *                      - method (string): HTTP method (e.g., 'get', 'post').
      *                      - auth (array): An array containing username and password for authentication.
      *                      - body (mixed): Request body data. Can be a string or array.
@@ -75,6 +79,8 @@ class Client
      *                      - headers (array): Additional custom headers to include in the request.
      * @param array $context Passed to the {@see self::onExchange()} listener as it is: e.g. `operation`,
      *                       the supplier's name of the call, and `attributes` such as the PNR.
+     * Redirects are never followed: a 3xx is the response.
+     *
      * @return Response A Response object containing the HTTP status code, headers, body, and potential error information.
      */
     public function sendRequest(string $url, array $params, array $context = []): Response
@@ -101,8 +107,11 @@ class Client
         curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, false);
         curl_setopt($curl, CURLOPT_SSL_VERIFYHOST, false);
         curl_setopt($curl, CURLOPT_CONNECTTIMEOUT, $timeOut);
-        curl_setopt($curl, CURLOPT_TIMEOUT, 300);
+        curl_setopt($curl, CURLOPT_TIMEOUT, empty($params['request_timeout']) ? 300 : (int)$params['request_timeout']);
         curl_setopt($curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
+        if (!empty($params['resolve'])) {
+            curl_setopt($curl, CURLOPT_RESOLVE, array_values($params['resolve']));
+        }
         if (empty($params['method'])) {
             curl_setopt($curl, CURLOPT_CUSTOMREQUEST, 'GET');
         } else {
